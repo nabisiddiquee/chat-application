@@ -3,6 +3,7 @@ package com.mdnabi.chat_application.service;
 import com.mdnabi.chat_application.dto.ChatListResponse;
 import com.mdnabi.chat_application.entity.Message;
 import com.mdnabi.chat_application.entity.User;
+import com.mdnabi.chat_application.enums.MessageType;
 import com.mdnabi.chat_application.repository.MessageRepository;
 import com.mdnabi.chat_application.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ public class ChatService {
 
     private final UserRepository userRepository;
     private final MessageRepository messageRepository;
+    private final MessageEncryptionUtil messageEncryptionUtil;
 
     public List<ChatListResponse> getChatList(String currentEmail) {
         List<User> users = userRepository.findByEmailNot(currentEmail);
@@ -45,7 +47,7 @@ public class ChatService {
                 .online(user.getOnline())
                 .lastSeen(user.getLastSeen())
                 .lastMessageId(lastMessage != null ? lastMessage.getId() : null)
-                .lastMessage(lastMessage != null ? lastMessage.getContent() : null)
+                .lastMessage(buildLastMessagePreview(lastMessage))
                 .lastMessageTime(lastMessage != null ? lastMessage.getCreatedAt() : null)
                 .lastMessageSentByMe(
                         lastMessage != null &&
@@ -53,6 +55,18 @@ public class ChatService {
                 )
                 .unreadCount(unreadCount)
                 .build();
+    }
+
+    private String buildLastMessagePreview(Message lastMessage) {
+        if (lastMessage == null) {
+            return null;
+        }
+
+        if (lastMessage.getMessageType() == MessageType.FILE) {
+            return "Attachment: " + lastMessage.getFileOriginalName();
+        }
+
+        return messageEncryptionUtil.decrypt(lastMessage.getContent());
     }
 
     private Comparator<ChatListResponse> chatListComparator() {

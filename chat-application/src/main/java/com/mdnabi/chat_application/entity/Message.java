@@ -37,6 +37,8 @@ public class Message {
     @Column(nullable = false)
     private Boolean readStatus;
 
+    private Boolean deliveredStatus;
+
     private String fileOriginalName;
 
     private String fileStoredName;
@@ -53,6 +55,7 @@ public class Message {
     public void onCreate() {
         this.messageType = this.messageType == null ? MessageType.TEXT : this.messageType;
         this.readStatus = this.readStatus == null ? false : this.readStatus;
+        this.deliveredStatus = this.deliveredStatus == null ? false : this.deliveredStatus;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = LocalDateTime.now();
     }

@@ -27,12 +27,20 @@
       </div>
 
       <button class="logout-btn" type="button" (click)="logout()" title="Logout">
-        ⏻
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5v8"/>
+          <path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>
+        </svg>
       </button>
     </div>
 
     <div class="search-box">
-      <span>🔍</span>
+      <span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"/>
+          <path d="m21 21-4.3-4.3"/>
+        </svg>
+      </span>
 
       <input
         type="text"
@@ -60,9 +68,18 @@
       </button>
     </div>
 
+    <button
+      type="button"
+      class="new-group-btn"
+      *ngIf="activeTab === 'groups'"
+      (click)="openCreateGroupModal()"
+    >
+      + New Group
+    </button>
+
     <div class="chat-list">
       <div class="empty-list" *ngIf="activeTab === 'chats' && loadingChats">
-        <div>⏳</div>
+        <div class="spinner"></div>
         <p>Loading chats...</p>
       </div>
 
@@ -78,6 +95,7 @@
 
           <span
             class="chat-status"
+            *ngIf="chat.type === 'user'"
             [class.online]="chat.online"
             [class.offline]="!chat.online"
           ></span>
@@ -100,7 +118,12 @@
       </button>
 
       <div class="empty-list" *ngIf="!loadingChats && currentList.length === 0">
-        <div>🔎</div>
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="10.5" cy="10.5" r="6.5"/>
+            <path d="m19.5 19.5-4.2-4.2"/>
+          </svg>
+        </div>
 
         <p>
           {{ activeTab === 'chats' ? 'No chats found' : 'No groups found' }}
@@ -117,6 +140,7 @@
 
           <span
             class="chat-status"
+            *ngIf="selectedChat.type === 'user'"
             [class.online]="selectedChat.online"
             [class.offline]="!selectedChat.online"
           ></span>
@@ -127,35 +151,72 @@
 
           <p
             class="status-text"
+            *ngIf="selectedChat.type === 'user'"
             [class.online-text]="selectedChat.online"
             [class.offline-text]="!selectedChat.online"
           >
             {{ selectedChat.online ? 'Online now' : 'Offline' }}
           </p>
+
+          <p class="status-text" *ngIf="selectedChat.type === 'group'">
+            {{ selectedChat.memberCount || 0 }} members
+          </p>
         </div>
       </div>
 
       <div class="header-actions">
-        <button type="button">📞</button>
-        <button type="button">🎥</button>
-        <button type="button">⋮</button>
+        <ng-container *ngIf="selectedChat.type === 'user'">
+          <button type="button" title="Call">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5.5 4h2.8l1.7 4.5-2.3 1.5a11.5 11.5 0 0 0 5.8 5.8l1.5-2.3L19.5 15v2.8a2 2 0 0 1-2.2 2A15.4 15.4 0 0 1 3.5 6.2a2 2 0 0 1 2-2.2Z"/>
+            </svg>
+          </button>
+          <button type="button" title="Video call">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="6.5" width="12" height="11" rx="2.5"/>
+              <path d="m15 10.5 6-3.5v10l-6-3.5"/>
+            </svg>
+          </button>
+        </ng-container>
+        <button type="button" title="More options" (click)="onHeaderMenuClick()">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="12" cy="5" r="1.8"/>
+            <circle cx="12" cy="12" r="1.8"/>
+            <circle cx="12" cy="19" r="1.8"/>
+          </svg>
+        </button>
       </div>
     </header>
 
     <section class="welcome-state" *ngIf="!selectedChat">
       <div class="welcome-illustration">
         <div class="message-card card-one">
-          <span>💬</span>
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.6L4 20l1-4.4A8.5 8.5 0 1 1 21 11.5Z"/>
+            </svg>
+          </span>
           <p>Real-time chat</p>
         </div>
 
         <div class="message-card card-two">
-          <span>👥</span>
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9" cy="8" r="3"/>
+              <path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/>
+              <circle cx="17" cy="9" r="2.3"/>
+              <path d="M15.8 14.3c2.2.4 4.2 1.9 4.2 4.2"/>
+            </svg>
+          </span>
           <p>Group messaging</p>
         </div>
 
         <div class="message-card card-three">
-          <span>⚡</span>
+          <span>
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/>
+            </svg>
+          </span>
           <p>Instant updates</p>
         </div>
 
@@ -179,12 +240,16 @@
       <div class="date-chip">Today</div>
 
       <div class="empty-messages" *ngIf="loadingMessages">
-        <div>⏳</div>
+        <div class="spinner"></div>
         <p>Loading messages...</p>
       </div>
 
       <div class="empty-messages" *ngIf="!loadingMessages && messages.length === 0">
-        <div>👋</div>
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.6L4 20l1-4.4A8.5 8.5 0 1 1 21 11.5Z"/>
+          </svg>
+        </div>
         <p>No messages yet. Start the conversation.</p>
       </div>
 
@@ -195,6 +260,11 @@
         [class.received]="!message.sentByMe"
       >
         <div class="message-bubble">
+          <span
+            class="sender-name"
+            *ngIf="selectedChat.type === 'group' && !message.sentByMe"
+          >{{ message.senderName }}</span>
+
           <ng-container *ngIf="message.messageType !== 'FILE'">
             <p>{{ message.content }}</p>
           </ng-container>
@@ -205,7 +275,11 @@
             </p>
 
             <div class="file-message-card">
-              <div class="file-icon">📎</div>
+              <div class="file-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 10.5 10.3 19.2a4 4 0 0 1-5.7-5.7L13 5.1a2.7 2.7 0 0 1 3.8 3.8L8.5 17.2a1.3 1.3 0 0 1-1.9-1.9l7-7"/>
+              </svg>
+            </div>
 
               <div class="file-info">
                 <h4>{{ message.fileOriginalName || 'File' }}</h4>
@@ -224,7 +298,15 @@
             </div>
           </ng-container>
 
-          <span>{{ message.time }}</span>
+          <span class="message-meta">
+            {{ message.time }}
+
+            <span
+              class="message-ticks"
+              *ngIf="message.sentByMe"
+              [class.read]="message.read"
+            >{{ message.read || message.delivered ? '✓✓' : '✓' }}</span>
+          </span>
         </div>
       </div>
 
@@ -237,7 +319,7 @@
       </div>
     </section>
 
-    <footer class="message-input" *ngIf="selectedChat && selectedChat.type === 'user'">
+    <footer class="message-input" *ngIf="selectedChat && (selectedChat.type === 'user' || selectedChat.type === 'group')">
       <div class="emoji-wrapper">
         <button
           type="button"
@@ -245,7 +327,12 @@
           title="Emoji"
           (click)="toggleEmojiPicker()"
         >
-          😊
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M8.3 13.3c.8 1.7 2.1 2.7 3.7 2.7s2.9-1 3.7-2.7"/>
+            <circle cx="9" cy="9.8" r="1" fill="currentColor" stroke="none"/>
+            <circle cx="15" cy="9.8" r="1" fill="currentColor" stroke="none"/>
+          </svg>
         </button>
 
         <div class="emoji-picker" *ngIf="showEmojiPicker">
@@ -263,29 +350,40 @@
         type="button"
         class="input-action-btn"
         title="Attach file"
+        *ngIf="selectedChat.type === 'user'"
         (click)="triggerFileInput(fileInput)"
       >
-        📎
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 10.5 10.3 19.2a4 4 0 0 1-5.7-5.7L13 5.1a2.7 2.7 0 0 1 3.8 3.8L8.5 17.2a1.3 1.3 0 0 1-1.9-1.9l7-7"/>
+        </svg>
       </button>
 
       <input
         #fileInput
         type="file"
+        multiple
         class="hidden-file-input"
         (change)="onFileSelected($event)"
       />
 
       <div class="message-textarea-wrapper">
-        <div class="selected-file-chip" *ngIf="selectedFile">
-          <span>📎 {{ selectedFile.name }}</span>
+        <div class="selected-files-row" *ngIf="selectedFiles.length > 0">
+          <div class="selected-file-chip" *ngFor="let file of selectedFiles; let i = index">
+            <span class="chip-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 10.5 10.3 19.2a4 4 0 0 1-5.7-5.7L13 5.1a2.7 2.7 0 0 1 3.8 3.8L8.5 17.2a1.3 1.3 0 0 1-1.9-1.9l7-7"/>
+              </svg>
+            </span>
+            <span>{{ file.name }}</span>
 
-          <button
-            type="button"
-            title="Remove file"
-            (click)="clearSelectedFile()"
-          >
-            ×
-          </button>
+            <button
+              type="button"
+              title="Remove file"
+              (click)="removeSelectedFile(i)"
+            >
+              ×
+            </button>
+          </div>
         </div>
 
         <textarea
@@ -301,11 +399,117 @@
       <button
         type="button"
         class="send-btn"
-        [disabled]="sendingMessage || (!newMessage.trim() && !selectedFile)"
+        [disabled]="sendingMessage || (!newMessage.trim() && selectedFiles.length === 0)"
         (click)="sendMessage()"
       >
-        ➤
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M3.4 2.6 21 11.3a1 1 0 0 1 0 1.8L3.4 21.8a1 1 0 0 1-1.4-1.1L4.6 12 2 3.7a1 1 0 0 1 1.4-1.1Z"/>
+        </svg>
       </button>
     </footer>
   </main>
+
+  <div class="modal-overlay" *ngIf="showCreateGroupModal" (click)="closeCreateGroupModal()">
+    <div class="modal-card" (click)="$event.stopPropagation()">
+      <h3>Create Group</h3>
+
+      <input
+        type="text"
+        class="modal-input"
+        placeholder="Group name"
+        [(ngModel)]="newGroupName"
+      />
+
+      <p class="modal-subheading">Add members</p>
+
+      <div class="modal-user-list">
+        <label class="modal-user-row" *ngFor="let user of allUsers">
+          <input
+            type="checkbox"
+            [checked]="isMemberSelected(user.id)"
+            (change)="toggleMemberSelection(user.id)"
+          />
+          {{ user.name }}
+        </label>
+
+        <p class="modal-empty" *ngIf="allUsers.length === 0">No other users found.</p>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="modal-btn-secondary" (click)="closeCreateGroupModal()">
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="modal-btn-primary"
+          [disabled]="!newGroupName.trim() || creatingGroup"
+          (click)="submitCreateGroup()"
+        >
+          {{ creatingGroup ? 'Creating...' : 'Create' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" *ngIf="showGroupInfoModal" (click)="closeGroupInfoModal()">
+    <div class="modal-card" (click)="$event.stopPropagation()">
+      <h3>{{ groupDetails?.groupName || 'Group Info' }}</h3>
+      <p class="modal-subheading">{{ groupDetails?.members?.length || 0 }} members</p>
+
+      <div class="modal-user-list">
+        <div class="modal-user-row" *ngFor="let member of groupDetails?.members">
+          <span>
+            {{ member.name }}
+            <strong *ngIf="member.role === 'ADMIN'">(Admin)</strong>
+          </span>
+
+          <button
+            type="button"
+            class="modal-remove-btn"
+            *ngIf="isCurrentUserGroupAdmin && member.userId !== groupDetails?.createdById && member.userId !== currentUser?.id"
+            (click)="removeMember(member.userId)"
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+
+      <ng-container *ngIf="isCurrentUserGroupAdmin">
+        <p class="modal-subheading">Add members</p>
+
+        <div class="modal-user-list">
+          <label class="modal-user-row" *ngFor="let user of usersNotInGroup">
+            <input
+              type="checkbox"
+              [checked]="isMemberSelected(user.id)"
+              (change)="toggleMemberSelection(user.id)"
+            />
+            {{ user.name }}
+          </label>
+
+          <p class="modal-empty" *ngIf="usersNotInGroup.length === 0">
+            Everyone is already in this group.
+          </p>
+        </div>
+
+        <div class="modal-actions">
+          <button
+            type="button"
+            class="modal-btn-primary"
+            [disabled]="selectedMemberIds.size === 0 || addingMembers"
+            (click)="submitAddMembers()"
+          >
+            {{ addingMembers ? 'Adding...' : 'Add Selected' }}
+          </button>
+        </div>
+      </ng-container>
+
+      <div class="modal-actions">
+        <button type="button" class="modal-btn-secondary" (click)="closeGroupInfoModal()">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
 </div>

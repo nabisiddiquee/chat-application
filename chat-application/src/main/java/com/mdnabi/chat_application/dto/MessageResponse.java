@@ -23,6 +23,7 @@ public class MessageResponse {
     private String content;
     private MessageType messageType;
     private Boolean readStatus;
+    private Boolean deliveredStatus;
 
     private String fileOriginalName;
     private String fileStoredName;

@@ -20,4 +20,10 @@ public class GroupResponse {
     private Long memberCount;
 
     private LocalDateTime createdAt;
+
+    private Long lastMessageId;
+    private String lastMessage;
+    private LocalDateTime lastMessageTime;
+    private Long lastMessageSenderId;
+    private String lastMessageSenderName;
 }

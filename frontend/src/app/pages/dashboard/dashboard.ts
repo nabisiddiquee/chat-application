@@ -7,9 +7,18 @@ import Swal from 'sweetalert2';
 
 import { Auth } from '../../core/services/auth';
 import { ChatListItem, ChatService } from '../../core/services/chat';
-import { CurrentUser, UserService } from '../../core/services/user';
+import { CurrentUser, UserListItem, UserService } from '../../core/services/user';
 import { MessageResponse, MessageService } from '../../core/services/message';
 import {
+  GroupDetails,
+  GroupListItem,
+  GroupMessageResponse as GroupMessageApiResponse,
+  GroupService
+} from '../../core/services/group';
+import {
+  GroupMessageEvent,
+  GroupTypingEvent,
+  ReceiptEvent,
   RealtimeChatEvent,
   RealtimeMessageEvent,
   TypingEvent,
@@ -30,16 +39,19 @@ interface ChatPreview {
   lastSeen?: string | null;
   lastMessageId?: number | null;
   lastMessageSentByMe?: boolean;
+  memberCount?: number;
 }
 
 interface ChatMessage {
   id: number;
   senderId: number;
-  receiverId: number;
+  receiverId?: number;
+  senderName?: string;
   content: string;
   time: string;
   sentByMe: boolean;
   read?: boolean;
+  delivered?: boolean;
   messageType?: 'TEXT' | 'FILE';
   fileOriginalName?: string;
   fileStoredName?: string;
@@ -71,7 +83,8 @@ export class Dashboard implements OnInit, OnDestroy {
   messages: ChatMessage[] = [];
 
   showEmojiPicker = false;
-  selectedFile: File | null = null;
+  selectedFiles: File[] = [];
+  readonly maxFiles = 100;
 
   isTyping = false;
   typingUserName = '';
@@ -87,43 +100,40 @@ export class Dashboard implements OnInit, OnDestroy {
   private messageSubscription?: Subscription;
   private chatSubscription?: Subscription;
   private typingSubscription?: Subscription;
+  private readReceiptSubscription?: Subscription;
+  private deliveryReceiptSubscription?: Subscription;
+  private groupMessageSubscription?: Subscription;
+  private groupTypingSubscription?: Subscription;
 
   private typingStopTimer?: ReturnType<typeof setTimeout>;
+  private typingRepeatTimer?: ReturnType<typeof setInterval>;
   private receiverTypingClearTimer?: ReturnType<typeof setTimeout>;
 
   private onlineStatusMap = new Map<number, boolean>();
   private lastSeenMap = new Map<number, string | null>();
 
   chats: ChatPreview[] = [];
+  groups: ChatPreview[] = [];
 
-  groups: ChatPreview[] = [
-    {
-      id: 101,
-      name: 'Backend Team',
-      message: 'Group API testing done.',
-      time: '11:12 AM',
-      unread: 4,
-      online: true,
-      type: 'group',
-      initials: 'BT'
-    },
-    {
-      id: 102,
-      name: 'Angular Squad',
-      message: 'Dashboard UI looks good.',
-      time: 'Yesterday',
-      unread: 0,
-      online: true,
-      type: 'group',
-      initials: 'AS'
-    }
-  ];
+  loadingGroups = false;
+  allUsers: UserListItem[] = [];
+
+  showCreateGroupModal = false;
+  creatingGroup = false;
+  newGroupName = '';
+  selectedMemberIds = new Set<number>();
+
+  showGroupInfoModal = false;
+  loadingGroupDetails = false;
+  addingMembers = false;
+  groupDetails: GroupDetails | null = null;
 
   constructor(
     public auth: Auth,
     private userService: UserService,
     private chatService: ChatService,
     private messageService: MessageService,
+    private groupService: GroupService,
     private webSocketService: WebSocketService,
     private router: Router
   ) {}
@@ -133,8 +143,13 @@ export class Dashboard implements OnInit, OnDestroy {
     this.listenToRealtimeMessages();
     this.listenToRealtimeChats();
     this.listenToTypingUpdates();
+    this.listenToReadReceipts();
+    this.listenToDeliveryReceipts();
+    this.listenToGroupMessages();
+    this.listenToGroupTypingUpdates();
     this.loadCurrentUser();
     this.loadChatList();
+    this.loadGroupList();
   }
 
   ngOnDestroy(): void {
@@ -142,10 +157,12 @@ export class Dashboard implements OnInit, OnDestroy {
     this.messageSubscription?.unsubscribe();
     this.chatSubscription?.unsubscribe();
     this.typingSubscription?.unsubscribe();
+    this.readReceiptSubscription?.unsubscribe();
+    this.deliveryReceiptSubscription?.unsubscribe();
+    this.groupMessageSubscription?.unsubscribe();
+    this.groupTypingSubscription?.unsubscribe();
 
-    if (this.typingStopTimer) {
-      clearTimeout(this.typingStopTimer);
-    }
+    this.stopTypingSignal();
 
     if (this.receiverTypingClearTimer) {
       clearTimeout(this.receiverTypingClearTimer);
@@ -193,6 +210,7 @@ export class Dashboard implements OnInit, OnDestroy {
         this.webSocketService.connect(user.id).then(() => {
           setTimeout(() => {
             this.loadChatList();
+            this.loadGroupList();
           }, 700);
         }).catch((error) => {
           console.error('WebSocket connection failed:', error);
@@ -240,6 +258,66 @@ export class Dashboard implements OnInit, OnDestroy {
     });
   }
 
+  loadGroupList(onLoaded?: () => void): void {
+    this.loadingGroups = true;
+
+    this.groupService.getMyGroups().subscribe({
+      next: (items) => {
+        this.groups = items.map((item) => this.mapGroupItem(item));
+        this.loadingGroups = false;
+
+        this.webSocketService.subscribeToGroups(items.map((item) => item.groupId));
+
+        if (onLoaded) {
+          onLoaded();
+        }
+      },
+      error: (error) => {
+        this.loadingGroups = false;
+
+        if (error.status === 401 || error.status === 403) {
+          this.handleSessionExpired();
+        }
+      }
+    });
+  }
+
+  private mapGroupItem(item: GroupListItem): ChatPreview {
+    const previousUnread = this.groups.find((group) => group.id === item.groupId)?.unread || 0;
+    const currentUserId = this.currentUserId();
+    const sentByMe = item.lastMessageSenderId === currentUserId;
+
+    return {
+      id: item.groupId,
+      name: item.groupName,
+      message: this.buildLastGroupMessage(item, sentByMe),
+      time: this.formatMessageTime(item.lastMessageTime || null),
+      unread: previousUnread,
+      online: true,
+      type: 'group',
+      initials: this.getInitials(item.groupName),
+      lastMessageId: item.lastMessageId,
+      lastMessageSentByMe: sentByMe,
+      memberCount: item.memberCount
+    };
+  }
+
+  private buildLastGroupMessage(item: GroupListItem, sentByMe: boolean): string {
+    if (!item.lastMessage) {
+      return 'No messages yet';
+    }
+
+    if (sentByMe) {
+      return `You: ${item.lastMessage}`;
+    }
+
+    return `${item.lastMessageSenderName}: ${item.lastMessage}`;
+  }
+
+  private currentUserId(): number {
+    return Number(this.currentUser?.id || this.auth.getUserId());
+  }
+
   private listenToStatusUpdates(): void {
     this.statusSubscription = this.webSocketService.statusUpdates$.subscribe({
       next: (event) => {
@@ -274,6 +352,151 @@ export class Dashboard implements OnInit, OnDestroy {
         this.handleTypingEvent(event);
       }
     });
+  }
+
+  private listenToReadReceipts(): void {
+    this.readReceiptSubscription = this.webSocketService.readReceiptUpdates$.subscribe({
+      next: (event) => {
+        this.handleReceiptEvent(event, true);
+      }
+    });
+  }
+
+  private listenToDeliveryReceipts(): void {
+    this.deliveryReceiptSubscription = this.webSocketService.deliveryReceiptUpdates$.subscribe({
+      next: (event) => {
+        this.handleReceiptEvent(event, false);
+      }
+    });
+  }
+
+  private listenToGroupMessages(): void {
+    this.groupMessageSubscription = this.webSocketService.groupMessageUpdates$.subscribe({
+      next: (event) => {
+        this.handleRealtimeGroupMessage(event);
+      }
+    });
+  }
+
+  private listenToGroupTypingUpdates(): void {
+    this.groupTypingSubscription = this.webSocketService.groupTypingUpdates$.subscribe({
+      next: (event) => {
+        this.handleGroupTypingEvent(event);
+      }
+    });
+  }
+
+  private handleGroupTypingEvent(event: GroupTypingEvent): void {
+    if (!this.selectedChat || this.selectedChat.type !== 'group' || this.selectedChat.id !== event.groupId) {
+      return;
+    }
+
+    const currentUserId = this.currentUserId();
+
+    if (event.senderId === currentUserId) {
+      return;
+    }
+
+    if (this.receiverTypingClearTimer) {
+      clearTimeout(this.receiverTypingClearTimer);
+    }
+
+    if (event.typing) {
+      this.isTyping = true;
+      this.typingUserName = event.senderName || 'Someone';
+
+      this.scrollMessagesToBottom();
+
+      this.receiverTypingClearTimer = setTimeout(() => {
+        this.isTyping = false;
+        this.typingUserName = '';
+      }, 2500);
+    } else {
+      this.isTyping = false;
+      this.typingUserName = '';
+    }
+  }
+
+  private handleRealtimeGroupMessage(event: GroupMessageEvent): void {
+    const currentUserId = this.currentUserId();
+
+    if (!currentUserId) {
+      return;
+    }
+
+    const isSelectedGroupOpen =
+      this.selectedChat?.type === 'group' &&
+      this.selectedChat.id === event.groupId;
+
+    const sentByMe = event.senderId === currentUserId;
+
+    if (isSelectedGroupOpen) {
+      const mapped = this.mapGroupMessage(event);
+      const alreadyExists = this.messages.some((message) => message.id === mapped.id);
+
+      if (!alreadyExists) {
+        this.messages.push(mapped);
+        this.scrollMessagesToBottom();
+      }
+    }
+
+    const previewText = sentByMe ? `You: ${event.content}` : `${event.senderName}: ${event.content}`;
+
+    let matched = false;
+
+    this.groups = this.groups.map((group) => {
+      if (group.id !== event.groupId) {
+        return group;
+      }
+
+      matched = true;
+
+      return {
+        ...group,
+        message: previewText,
+        time: this.formatMessageTime(event.createdAt || ''),
+        unread: sentByMe || isSelectedGroupOpen ? 0 : group.unread + 1,
+        lastMessageId: event.messageId,
+        lastMessageSentByMe: sentByMe
+      };
+    });
+
+    if (isSelectedGroupOpen && this.selectedChat) {
+      this.selectedChat = {
+        ...this.selectedChat,
+        message: previewText,
+        time: this.formatMessageTime(event.createdAt || ''),
+        unread: 0,
+        lastMessageId: event.messageId,
+        lastMessageSentByMe: sentByMe
+      };
+    }
+
+    if (!matched) {
+      this.loadGroupList();
+    }
+  }
+
+  private handleReceiptEvent(event: ReceiptEvent, isRead: boolean): void {
+    const readerId = Number(event.readerId);
+
+    if (!readerId) {
+      return;
+    }
+
+    if (this.selectedChat?.type === 'user' && this.selectedChat.id === readerId) {
+      this.messages = this.messages.map((message) => {
+        if (!message.sentByMe || message.receiverId !== readerId) {
+          return message;
+        }
+
+        return {
+          ...message,
+          read: isRead ? true : message.read,
+          delivered: true
+        };
+      });
+    }
   }
 
   private handleTypingEvent(event: TypingEvent): void {
@@ -326,13 +549,17 @@ export class Dashboard implements OnInit, OnDestroy {
 }
 
   onTyping(): void {
-  if (!this.selectedChat || this.selectedChat.type !== 'user') {
+  if (!this.selectedChat || (this.selectedChat.type !== 'user' && this.selectedChat.type !== 'group')) {
     return;
   }
 
   if (!this.typingActive) {
     this.typingActive = true;
-    this.webSocketService.sendTyping(this.selectedChat.id, true);
+    this.sendTypingSignal(true);
+
+    this.typingRepeatTimer = setInterval(() => {
+      this.sendTypingSignal(true);
+    }, 2500);
   }
 
   if (this.typingStopTimer) {
@@ -340,12 +567,38 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   this.typingStopTimer = setTimeout(() => {
-    if (this.selectedChat && this.selectedChat.type === 'user') {
-      this.webSocketService.sendTyping(this.selectedChat.id, false);
-    }
-
-    this.typingActive = false;
+    this.stopTypingSignal();
   }, 1600);
+}
+
+  private sendTypingSignal(typing: boolean): void {
+  if (!this.selectedChat) {
+    return;
+  }
+
+  if (this.selectedChat.type === 'user') {
+    this.webSocketService.sendTyping(this.selectedChat.id, typing);
+  } else if (this.selectedChat.type === 'group') {
+    this.webSocketService.sendGroupTyping(this.selectedChat.id, typing);
+  }
+}
+
+  private stopTypingSignal(sendFalseEvent = true): void {
+  if (this.typingStopTimer) {
+    clearTimeout(this.typingStopTimer);
+    this.typingStopTimer = undefined;
+  }
+
+  if (this.typingRepeatTimer) {
+    clearInterval(this.typingRepeatTimer);
+    this.typingRepeatTimer = undefined;
+  }
+
+  if (this.typingActive && sendFalseEvent) {
+    this.sendTypingSignal(false);
+  }
+
+  this.typingActive = false;
 }
 
   private handleRealtimeChat(event: RealtimeChatEvent): void {
@@ -421,7 +674,7 @@ export class Dashboard implements OnInit, OnDestroy {
 
     const previewText =
       event.messageType === 'FILE'
-        ? `📎 ${event.fileOriginalName || 'File'}`
+        ? `Attachment: ${event.fileOriginalName || 'File'}`
         : event.content;
 
     this.chats = this.chats.map((chat) => {
@@ -538,17 +791,15 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   selectChat(chat: ChatPreview): void {
+    this.stopTypingSignal();
+
     this.selectedChat = chat;
     this.messages = [];
     this.newMessage = '';
-    this.selectedFile = null;
+    this.selectedFiles = [];
     this.showEmojiPicker = false;
     this.isTyping = false;
     this.typingUserName = '';
-
-    if (this.typingStopTimer) {
-      clearTimeout(this.typingStopTimer);
-    }
 
     if (this.receiverTypingClearTimer) {
       clearTimeout(this.receiverTypingClearTimer);
@@ -557,7 +808,57 @@ export class Dashboard implements OnInit, OnDestroy {
     if (chat.type === 'user') {
       this.loadConversation(chat.id);
       this.markMessagesAsRead(chat.id);
+    } else if (chat.type === 'group') {
+      this.loadGroupMessages(chat.id);
+      this.resetGroupUnread(chat.id);
     }
+  }
+
+  loadGroupMessages(groupId: number): void {
+    this.loadingMessages = true;
+
+    this.groupService.getGroupMessages(groupId).subscribe({
+      next: (messages) => {
+        this.messages = messages.map((message) => this.mapGroupMessage(message));
+        this.loadingMessages = false;
+
+        this.scrollMessagesToBottom();
+      },
+      error: (error) => {
+        this.loadingMessages = false;
+
+        if (error.status === 401 || error.status === 403) {
+          this.handleSessionExpired();
+          return;
+        }
+
+        Swal.fire({
+          icon: 'error',
+          title: 'Messages Failed',
+          text: 'Unable to load group messages.'
+        });
+      }
+    });
+  }
+
+  private resetGroupUnread(groupId: number): void {
+    this.groups = this.groups.map((group) =>
+      group.id === groupId ? { ...group, unread: 0 } : group
+    );
+  }
+
+  private mapGroupMessage(message: GroupMessageApiResponse | GroupMessageEvent): ChatMessage {
+    const currentUserId = this.currentUserId();
+
+    return {
+      id: message.messageId,
+      senderId: message.senderId,
+      senderName: message.senderName,
+      content: message.content,
+      time: this.formatMessageTime(message.createdAt || ''),
+      sentByMe: message.senderId === currentUserId,
+      messageType: message.messageType || 'TEXT'
+    };
   }
 
   loadConversation(receiverId: number): void {
@@ -589,44 +890,114 @@ export class Dashboard implements OnInit, OnDestroy {
 
   sendMessage(): void {
     const content = this.newMessage.trim();
+    const hasFiles = this.selectedFiles.length > 0;
 
-    if ((!content && !this.selectedFile) || !this.selectedChat || this.selectedChat.type !== 'user') {
+    if (!this.selectedChat || (this.selectedChat.type !== 'user' && this.selectedChat.type !== 'group')) {
+      return;
+    }
+
+    if (this.selectedChat.type === 'group') {
+      if (!content) {
+        return;
+      }
+
+      if (!this.isOnline()) {
+        Swal.fire({
+          icon: 'error',
+          title: 'No Internet Connection',
+          text: 'Please check your internet connection and try again.'
+        });
+        return;
+      }
+
+      this.sendingMessage = true;
+      this.sendGroupMessage(this.selectedChat.id, content);
+      return;
+    }
+
+    if (!content && !hasFiles) {
+      return;
+    }
+
+    if (!this.isOnline()) {
+      Swal.fire({
+        icon: 'error',
+        title: 'No Internet Connection',
+        text: 'Please check your internet connection and try again.'
+      });
       return;
     }
 
     this.sendingMessage = true;
 
-    const request$ = this.selectedFile
-      ? this.messageService.sendFileMessage(this.selectedChat.id, this.selectedFile, content)
-      : this.messageService.sendMessage({
-        receiverId: this.selectedChat.id,
-        content
-      });
+    if (hasFiles) {
+      this.sendFileMessages(this.selectedChat.id, this.selectedFiles, content);
+      return;
+    }
 
-    request$.subscribe({
+    this.messageService.sendMessage({
+      receiverId: this.selectedChat.id,
+      content
+    }).subscribe({
+      next: (message) => this.handleMessageSent(message, content),
+      error: (error) => this.handleMessageSendError(error)
+    });
+  }
+
+  private sendGroupMessage(groupId: number, content: string): void {
+    this.groupService.sendGroupMessage(groupId, content).subscribe({
       next: (message) => {
-        if (this.selectedChat?.type === 'user') {
-          this.webSocketService.sendTyping(this.selectedChat.id, false);
+        this.sendingMessage = false;
+        this.newMessage = '';
+        this.showEmojiPicker = false;
+
+        const mapped = this.mapGroupMessage(message);
+        const alreadyExists = this.messages.some((item) => item.id === mapped.id);
+
+        if (!alreadyExists) {
+          this.messages.push(mapped);
         }
+
+        const previewText = `You: ${content}`;
+
+        this.groups = this.groups.map((group) =>
+          group.id === groupId
+            ? {
+              ...group,
+              message: previewText,
+              time: 'Now',
+              unread: 0,
+              lastMessageId: message.messageId,
+              lastMessageSentByMe: true
+            }
+            : group
+        );
+
+        if (this.selectedChat?.id === groupId && this.selectedChat.type === 'group') {
+          this.selectedChat = {
+            ...this.selectedChat,
+            message: previewText,
+            time: 'Now',
+            unread: 0,
+            lastMessageSentByMe: true
+          };
+        }
+
+        this.scrollMessagesToBottom();
+      },
+      error: (error) => this.handleMessageSendError(error)
+    });
+  }
+
+  private sendFileMessages(receiverId: number, files: File[], content: string): void {
+    this.messageService.sendFileMessages(receiverId, files, content).subscribe({
+      next: (messages) => {
+        messages.forEach((message) => this.handleMessageSent(message, content, false));
 
         this.sendingMessage = false;
         this.newMessage = '';
-        this.selectedFile = null;
+        this.selectedFiles = [];
         this.showEmojiPicker = false;
-
-        const mappedMessage = this.mapMessage(message);
-        const alreadyExists = this.messages.some((item) => item.id === mappedMessage.id);
-
-        if (!alreadyExists) {
-          this.messages.push(mappedMessage);
-        }
-
-        const previewText =
-          mappedMessage.messageType === 'FILE'
-            ? `📎 ${mappedMessage.fileOriginalName || 'File'}`
-            : content;
-
-        this.updateChatPreviewAfterSend(this.selectedChat!.id, previewText);
 
         this.scrollMessagesToBottom();
 
@@ -634,20 +1005,53 @@ export class Dashboard implements OnInit, OnDestroy {
           this.loadChatList();
         }, 400);
       },
-      error: (error) => {
-        this.sendingMessage = false;
+      error: (error) => this.handleMessageSendError(error)
+    });
+  }
 
-        if (error.status === 401 || error.status === 403) {
-          this.handleSessionExpired();
-          return;
-        }
+  private handleMessageSent(message: MessageResponse, content: string, resetState = true): void {
+    this.stopTypingSignal();
 
-        Swal.fire({
-          icon: 'error',
-          title: 'Message Failed',
-          text: 'Unable to send message.'
-        });
-      }
+    const mappedMessage = this.mapMessage(message);
+    const alreadyExists = this.messages.some((item) => item.id === mappedMessage.id);
+
+    if (!alreadyExists) {
+      this.messages.push(mappedMessage);
+    }
+
+    const previewText =
+      mappedMessage.messageType === 'FILE'
+        ? `Attachment: ${mappedMessage.fileOriginalName || 'File'}`
+        : content;
+
+    this.updateChatPreviewAfterSend(this.selectedChat!.id, previewText);
+
+    if (resetState) {
+      this.sendingMessage = false;
+      this.newMessage = '';
+      this.selectedFiles = [];
+      this.showEmojiPicker = false;
+
+      this.scrollMessagesToBottom();
+
+      setTimeout(() => {
+        this.loadChatList();
+      }, 400);
+    }
+  }
+
+  private handleMessageSendError(error: any): void {
+    this.sendingMessage = false;
+
+    if (error.status === 401 || error.status === 403) {
+      this.handleSessionExpired();
+      return;
+    }
+
+    Swal.fire({
+      icon: 'error',
+      title: 'Message Failed',
+      text: 'Unable to send message.'
     });
   }
 
@@ -680,12 +1084,30 @@ export class Dashboard implements OnInit, OnDestroy {
       return;
     }
 
-    this.selectedFile = input.files[0];
+    const incoming = Array.from(input.files);
+    const combined = [...this.selectedFiles, ...incoming];
+
+    if (combined.length > this.maxFiles) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Too Many Files',
+        text: `You can send a maximum of ${this.maxFiles} files at once.`
+      });
+
+      this.selectedFiles = combined.slice(0, this.maxFiles);
+    } else {
+      this.selectedFiles = combined;
+    }
+
     input.value = '';
   }
 
+  removeSelectedFile(index: number): void {
+    this.selectedFiles = this.selectedFiles.filter((_, i) => i !== index);
+  }
+
   clearSelectedFile(): void {
-    this.selectedFile = null;
+    this.selectedFiles = [];
   }
 
   private markMessagesAsRead(senderId: number): void {
@@ -722,6 +1144,7 @@ export class Dashboard implements OnInit, OnDestroy {
       time: this.formatMessageTime(createdTime),
       sentByMe: message.senderId === currentUserId,
       read: message.read || message.readStatus,
+      delivered: message.deliveredStatus,
       messageType: message.messageType || 'TEXT',
       fileOriginalName: message.fileOriginalName,
       fileStoredName: message.fileStoredName,
@@ -746,6 +1169,7 @@ export class Dashboard implements OnInit, OnDestroy {
       time: this.formatMessageTime(createdTime),
       sentByMe: message.senderId === currentUserId,
       read: message.read || message.readStatus,
+      delivered: message.deliveredStatus,
       messageType: message.messageType || 'TEXT',
       fileOriginalName: message.fileOriginalName,
       fileStoredName: message.fileStoredName,
@@ -846,6 +1270,10 @@ export class Dashboard implements OnInit, OnDestroy {
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  private isOnline(): boolean {
+    return typeof navigator === 'undefined' || navigator.onLine;
+  }
+
   private scrollMessagesToBottom(): void {
     setTimeout(() => {
       if (!this.messageContainer?.nativeElement) {
@@ -931,19 +1359,17 @@ export class Dashboard implements OnInit, OnDestroy {
   }
 
   selectTab(tab: 'chats' | 'groups'): void {
+    this.stopTypingSignal();
+
     this.activeTab = tab;
     this.selectedChat = null;
     this.searchText = '';
     this.messages = [];
     this.newMessage = '';
-    this.selectedFile = null;
+    this.selectedFiles = [];
     this.showEmojiPicker = false;
     this.isTyping = false;
     this.typingUserName = '';
-
-    if (this.typingStopTimer) {
-      clearTimeout(this.typingStopTimer);
-    }
 
     if (this.receiverTypingClearTimer) {
       clearTimeout(this.receiverTypingClearTimer);
@@ -951,6 +1377,10 @@ export class Dashboard implements OnInit, OnDestroy {
 
     if (tab === 'chats') {
       this.loadChatList();
+    }
+
+    if (tab === 'groups') {
+      this.loadGroupList();
     }
   }
 
@@ -963,5 +1393,183 @@ export class Dashboard implements OnInit, OnDestroy {
     this.webSocketService.disconnect();
     this.auth.logout();
     this.router.navigate(['/login']);
+  }
+
+  get isCurrentUserGroupAdmin(): boolean {
+    if (!this.groupDetails || !this.currentUser) {
+      return false;
+    }
+
+    const me = this.groupDetails.members.find((member) => member.userId === this.currentUser!.id);
+    return me?.role === 'ADMIN';
+  }
+
+  get usersNotInGroup(): UserListItem[] {
+    if (!this.groupDetails) {
+      return this.allUsers;
+    }
+
+    const memberIds = new Set(this.groupDetails.members.map((member) => member.userId));
+    return this.allUsers.filter((user) => !memberIds.has(user.id));
+  }
+
+  onHeaderMenuClick(): void {
+    if (this.selectedChat?.type === 'group') {
+      this.openGroupInfoModal();
+    }
+  }
+
+  private loadAllUsers(): void {
+    this.userService.getAllUsers().subscribe({
+      next: (users) => {
+        this.allUsers = users;
+      },
+      error: () => {}
+    });
+  }
+
+  isMemberSelected(userId: number): boolean {
+    return this.selectedMemberIds.has(userId);
+  }
+
+  toggleMemberSelection(userId: number): void {
+    if (this.selectedMemberIds.has(userId)) {
+      this.selectedMemberIds.delete(userId);
+    } else {
+      this.selectedMemberIds.add(userId);
+    }
+  }
+
+  openCreateGroupModal(): void {
+    this.newGroupName = '';
+    this.selectedMemberIds = new Set<number>();
+    this.showCreateGroupModal = true;
+
+    if (this.allUsers.length === 0) {
+      this.loadAllUsers();
+    }
+  }
+
+  closeCreateGroupModal(): void {
+    this.showCreateGroupModal = false;
+  }
+
+  submitCreateGroup(): void {
+    const groupName = this.newGroupName.trim();
+
+    if (!groupName || this.creatingGroup) {
+      return;
+    }
+
+    this.creatingGroup = true;
+
+    this.groupService.createGroup(groupName, Array.from(this.selectedMemberIds)).subscribe({
+      next: (details) => {
+        this.creatingGroup = false;
+        this.showCreateGroupModal = false;
+
+        this.loadGroupList(() => {
+          const created = this.groups.find((group) => group.id === details.groupId);
+
+          if (created) {
+            this.selectChat(created);
+          }
+        });
+      },
+      error: () => {
+        this.creatingGroup = false;
+
+        Swal.fire({
+          icon: 'error',
+          title: 'Create Group Failed',
+          text: 'Unable to create the group.'
+        });
+      }
+    });
+  }
+
+  openGroupInfoModal(): void {
+    if (!this.selectedChat || this.selectedChat.type !== 'group') {
+      return;
+    }
+
+    this.selectedMemberIds = new Set<number>();
+    this.showGroupInfoModal = true;
+    this.loadGroupDetails(this.selectedChat.id);
+
+    if (this.allUsers.length === 0) {
+      this.loadAllUsers();
+    }
+  }
+
+  closeGroupInfoModal(): void {
+    this.showGroupInfoModal = false;
+    this.groupDetails = null;
+  }
+
+  private loadGroupDetails(groupId: number): void {
+    this.loadingGroupDetails = true;
+
+    this.groupService.getGroupDetails(groupId).subscribe({
+      next: (details) => {
+        this.groupDetails = details;
+        this.loadingGroupDetails = false;
+      },
+      error: () => {
+        this.loadingGroupDetails = false;
+
+        Swal.fire({
+          icon: 'error',
+          title: 'Group Info Failed',
+          text: 'Unable to load group details.'
+        });
+      }
+    });
+  }
+
+  removeMember(userId: number): void {
+    if (!this.groupDetails) {
+      return;
+    }
+
+    this.groupService.removeMember(this.groupDetails.groupId, userId).subscribe({
+      next: (details) => {
+        this.groupDetails = details;
+        this.loadGroupList();
+      },
+      error: () => {
+        Swal.fire({
+          icon: 'error',
+          title: 'Remove Member Failed',
+          text: 'Unable to remove this member.'
+        });
+      }
+    });
+  }
+
+  submitAddMembers(): void {
+    if (!this.groupDetails || this.selectedMemberIds.size === 0 || this.addingMembers) {
+      return;
+    }
+
+    this.addingMembers = true;
+
+    this.groupService.addMembers(this.groupDetails.groupId, Array.from(this.selectedMemberIds)).subscribe({
+      next: (details) => {
+        this.addingMembers = false;
+        this.groupDetails = details;
+        this.selectedMemberIds = new Set<number>();
+        this.loadGroupList();
+      },
+      error: () => {
+        this.addingMembers = false;
+
+        Swal.fire({
+          icon: 'error',
+          title: 'Add Member Failed',
+          text: 'Unable to add the selected members.'
+        });
+      }
+    });
   }
 }

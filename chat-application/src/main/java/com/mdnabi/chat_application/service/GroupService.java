@@ -29,6 +29,7 @@ public class GroupService {
     private final GroupMessageRepository groupMessageRepository;
     private final UserRepository userRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final MessageEncryptionUtil messageEncryptionUtil;
 
     @Transactional
     public GroupDetailsResponse createGroup(String currentEmail, CreateGroupRequest request) {
@@ -134,6 +135,25 @@ public class GroupService {
     }
 
     @Transactional
+    public GroupDetailsResponse removeMember(String currentEmail, Long groupId, Long userId) {
+        validateGroupAdmin(groupId, currentEmail);
+
+        ChatGroup group = getGroupById(groupId);
+
+        if (group.getCreatedBy().getId().equals(userId)) {
+            throw new RuntimeException("Cannot remove the group creator");
+        }
+
+        if (!groupMemberRepository.existsByChatGroupIdAndUserId(groupId, userId)) {
+            throw new RuntimeException("User is not a member of this group");
+        }
+
+        groupMemberRepository.deleteByChatGroupIdAndUserId(groupId, userId);
+
+        return getGroupDetails(currentEmail, groupId);
+    }
+
+    @Transactional
     public GroupMessageResponse sendGroupMessage(
             String currentEmail,
             Long groupId,
@@ -147,7 +167,7 @@ public class GroupService {
         GroupMessage message = GroupMessage.builder()
                 .chatGroup(group)
                 .sender(sender)
-                .content(request.getContent())
+                .content(messageEncryptionUtil.encrypt(request.getContent()))
                 .messageType(MessageType.TEXT)
                 .build();
 
@@ -199,6 +219,10 @@ public class GroupService {
     }
 
     private GroupResponse mapToGroupResponse(ChatGroup group) {
+        GroupMessage lastMessage = groupMessageRepository
+                .findTopByChatGroupIdOrderByCreatedAtDesc(group.getId())
+                .orElse(null);
+
         return GroupResponse.builder()
                 .groupId(group.getId())
                 .groupName(group.getGroupName())
@@ -206,6 +230,11 @@ public class GroupService {
                 .createdByName(group.getCreatedBy().getName())
                 .memberCount(groupMemberRepository.countByChatGroupId(group.getId()))
                 .createdAt(group.getCreatedAt())
+                .lastMessageId(lastMessage != null ? lastMessage.getId() : null)
+                .lastMessage(lastMessage != null ? messageEncryptionUtil.decrypt(lastMessage.getContent()) : null)
+                .lastMessageTime(lastMessage != null ? lastMessage.getCreatedAt() : null)
+                .lastMessageSenderId(lastMessage != null ? lastMessage.getSender().getId() : null)
+                .lastMessageSenderName(lastMessage != null ? lastMessage.getSender().getName() : null)
                 .build();
     }
 
@@ -230,7 +259,7 @@ public class GroupService {
                 .groupName(message.getChatGroup().getGroupName())
                 .senderId(message.getSender().getId())
                 .senderName(message.getSender().getName())
-                .content(message.getContent())
+                .content(messageEncryptionUtil.decrypt(message.getContent()))
                 .messageType(message.getMessageType())
                 .createdAt(message.getCreatedAt())
                 .build();
