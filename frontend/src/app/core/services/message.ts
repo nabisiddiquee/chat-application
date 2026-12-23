@@ -22,6 +22,7 @@ export interface MessageResponse {
   createdAt?: string;
   read?: boolean;
   readStatus?: boolean;
+  deliveredStatus?: boolean;
 
   fileOriginalName?: string;
   fileStoredName?: string;
@@ -45,13 +46,13 @@ export class MessageService {
     return this.http.post<MessageResponse>(this.apiUrl, request);
   }
 
-  sendFileMessage(receiverId: number, file: File, content: string): Observable<MessageResponse> {
+  sendFileMessages(receiverId: number, files: File[], content: string): Observable<MessageResponse[]> {
     const formData = new FormData();
     formData.append('receiverId', String(receiverId));
-    formData.append('file', file);
+    files.forEach((file) => formData.append('files', file));
     formData.append('content', content || '');
 
-    return this.http.post<MessageResponse>(`${this.apiUrl}/file`, formData);
+    return this.http.post<MessageResponse[]>(`${this.apiUrl}/files`, formData);
   }
 
   viewFile(fileName: string): Observable<Blob> {

@@ -25,12 +25,18 @@ export interface RealtimeMessageEvent {
   createdAt?: string;
   read?: boolean;
   readStatus?: boolean;
+  deliveredStatus?: boolean;
 
   messageType?: 'TEXT' | 'FILE';
   fileOriginalName?: string;
   fileStoredName?: string;
   fileContentType?: string;
   fileSize?: number;
+}
+
+export interface ReceiptEvent {
+  type: 'READ' | 'DELIVERED';
+  readerId: number;
 }
 
 export interface RealtimeChatEvent {
@@ -57,6 +63,24 @@ export interface TypingEvent {
   typing: boolean;
 }
 
+export interface GroupMessageEvent {
+  messageId: number;
+  groupId: number;
+  groupName?: string;
+  senderId: number;
+  senderName?: string;
+  content: string;
+  messageType?: 'TEXT' | 'FILE';
+  createdAt?: string;
+}
+
+export interface GroupTypingEvent {
+  senderId: number;
+  senderName?: string;
+  groupId: number;
+  typing: boolean;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -67,16 +91,29 @@ export class WebSocketService {
   private messageSubscription: StompSubscription | null = null;
   private chatSubscription: StompSubscription | null = null;
   private typingSubscription: StompSubscription | null = null;
+  private readReceiptSubscription: StompSubscription | null = null;
+  private deliveryReceiptSubscription: StompSubscription | null = null;
+  private groupSubscriptions = new Map<number, StompSubscription>();
+  private groupTypingSubscriptions = new Map<number, StompSubscription>();
+  private knownGroupIds = new Set<number>();
 
   private readonly statusSubject = new Subject<UserStatusEvent>();
   private readonly messageSubject = new Subject<RealtimeMessageEvent>();
   private readonly chatSubject = new Subject<RealtimeChatEvent>();
   private readonly typingSubject = new Subject<TypingEvent>();
+  private readonly readReceiptSubject = new Subject<ReceiptEvent>();
+  private readonly deliveryReceiptSubject = new Subject<ReceiptEvent>();
+  private readonly groupMessageSubject = new Subject<GroupMessageEvent>();
+  private readonly groupTypingSubject = new Subject<GroupTypingEvent>();
 
   statusUpdates$ = this.statusSubject.asObservable();
   messageUpdates$ = this.messageSubject.asObservable();
   chatUpdates$ = this.chatSubject.asObservable();
   typingUpdates$ = this.typingSubject.asObservable();
+  readReceiptUpdates$ = this.readReceiptSubject.asObservable();
+  deliveryReceiptUpdates$ = this.deliveryReceiptSubject.asObservable();
+  groupMessageUpdates$ = this.groupMessageSubject.asObservable();
+  groupTypingUpdates$ = this.groupTypingSubject.asObservable();
 
   async connect(userId: number): Promise<void> {
     if (this.stompClient?.active && this.connectedUserId === userId) {
@@ -121,6 +158,9 @@ export class WebSocketService {
       this.subscribeToMessages(userId);
       this.subscribeToChats(userId);
       this.subscribeToTyping(userId);
+      this.subscribeToReadReceipts(userId);
+      this.subscribeToDeliveryReceipts(userId);
+      this.knownGroupIds.forEach((groupId) => this.subscribeToGroupTopic(groupId));
     };
 
     this.stompClient.onDisconnect = () => {
@@ -161,6 +201,27 @@ export class WebSocketService {
   console.log('TYPING SENT:', {
     senderId: this.connectedUserId,
     receiverId,
+    typing
+  });
+}
+
+  sendGroupTyping(groupId: number, typing: boolean): void {
+  if (!this.stompClient?.connected || !this.connectedUserId) {
+    return;
+  }
+
+  this.stompClient.publish({
+    destination: '/app/group-typing',
+    body: JSON.stringify({
+      senderId: this.connectedUserId,
+      groupId,
+      typing
+    })
+  });
+
+  console.log('GROUP TYPING SENT:', {
+    senderId: this.connectedUserId,
+    groupId,
     typing
   });
 }
@@ -216,14 +277,97 @@ export class WebSocketService {
     console.log('Subscribed to typing topic:', `/topic/typing/${userId}`);
   }
 
+  private subscribeToReadReceipts(userId: number): void {
+    if (!this.stompClient?.connected) {
+      return;
+    }
+
+    this.readReceiptSubscription?.unsubscribe();
+
+    this.readReceiptSubscription = this.stompClient.subscribe(
+      `/topic/read-receipts/${userId}`,
+      (message: IMessage) => {
+        this.handleReadReceiptMessage(message);
+      }
+    );
+
+    console.log('Subscribed to read receipts topic:', `/topic/read-receipts/${userId}`);
+  }
+
+  private subscribeToDeliveryReceipts(userId: number): void {
+    if (!this.stompClient?.connected) {
+      return;
+    }
+
+    this.deliveryReceiptSubscription?.unsubscribe();
+
+    this.deliveryReceiptSubscription = this.stompClient.subscribe(
+      `/topic/delivery-receipts/${userId}`,
+      (message: IMessage) => {
+        this.handleDeliveryReceiptMessage(message);
+      }
+    );
+
+    console.log('Subscribed to delivery receipts topic:', `/topic/delivery-receipts/${userId}`);
+  }
+
+  subscribeToGroups(groupIds: number[]): void {
+    groupIds.forEach((groupId) => this.knownGroupIds.add(groupId));
+
+    if (this.stompClient?.connected) {
+      groupIds.forEach((groupId) => this.subscribeToGroupTopic(groupId));
+    }
+  }
+
+  private subscribeToGroupTopic(groupId: number): void {
+    if (!this.stompClient?.connected) {
+      return;
+    }
+
+    if (!this.groupSubscriptions.has(groupId)) {
+      const subscription = this.stompClient.subscribe(
+        `/topic/groups/${groupId}`,
+        (message: IMessage) => {
+          this.handleGroupMessage(message);
+        }
+      );
+
+      this.groupSubscriptions.set(groupId, subscription);
+
+      console.log('Subscribed to group topic:', `/topic/groups/${groupId}`);
+    }
+
+    if (!this.groupTypingSubscriptions.has(groupId)) {
+      const typingSubscription = this.stompClient.subscribe(
+        `/topic/group-typing/${groupId}`,
+        (message: IMessage) => {
+          this.handleGroupTypingMessage(message);
+        }
+      );
+
+      this.groupTypingSubscriptions.set(groupId, typingSubscription);
+
+      console.log('Subscribed to group typing topic:', `/topic/group-typing/${groupId}`);
+    }
+  }
+
   disconnect(): void {
     this.messageSubscription?.unsubscribe();
     this.chatSubscription?.unsubscribe();
     this.typingSubscription?.unsubscribe();
+    this.readReceiptSubscription?.unsubscribe();
+    this.deliveryReceiptSubscription?.unsubscribe();
+    this.groupSubscriptions.forEach((subscription) => subscription.unsubscribe());
+    this.groupTypingSubscriptions.forEach((subscription) => subscription.unsubscribe());
 
     this.messageSubscription = null;
     this.chatSubscription = null;
     this.typingSubscription = null;
+    this.readReceiptSubscription = null;
+    this.deliveryReceiptSubscription = null;
+    this.groupSubscriptions.clear();
+    this.groupTypingSubscriptions.clear();
+    this.knownGroupIds.clear();
 
     if (this.stompClient) {
       this.stompClient.deactivate();
@@ -269,6 +413,46 @@ export class WebSocketService {
       this.typingSubject.next(data);
     } catch (error) {
       console.error('Invalid typing event:', error);
+    }
+  }
+
+  private handleReadReceiptMessage(message: IMessage): void {
+    try {
+      const data = JSON.parse(message.body) as ReceiptEvent;
+      console.log('READ RECEIPT EVENT:', data);
+      this.readReceiptSubject.next(data);
+    } catch (error) {
+      console.error('Invalid read receipt event:', error);
+    }
+  }
+
+  private handleDeliveryReceiptMessage(message: IMessage): void {
+    try {
+      const data = JSON.parse(message.body) as ReceiptEvent;
+      console.log('DELIVERY RECEIPT EVENT:', data);
+      this.deliveryReceiptSubject.next(data);
+    } catch (error) {
+      console.error('Invalid delivery receipt event:', error);
+    }
+  }
+
+  private handleGroupMessage(message: IMessage): void {
+    try {
+      const data = JSON.parse(message.body) as GroupMessageEvent;
+      console.log('GROUP MESSAGE EVENT:', data);
+      this.groupMessageSubject.next(data);
+    } catch (error) {
+      console.error('Invalid group message event:', error);
+    }
+  }
+
+  private handleGroupTypingMessage(message: IMessage): void {
+    try {
+      const data = JSON.parse(message.body) as GroupTypingEvent;
+      console.log('GROUP TYPING EVENT:', data);
+      this.groupTypingSubject.next(data);
+    } catch (error) {
+      console.error('Invalid group typing event:', error);
     }
   }
 }

@@ -29,4 +29,6 @@ public interface GroupMemberRepository extends JpaRepository<GroupMember, Long> 
             String email,
             GroupMemberRole role
     );
+
+    void deleteByChatGroupIdAndUserId(Long groupId, Long userId);
 }

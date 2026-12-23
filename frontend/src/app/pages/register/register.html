@@ -1,10 +1,5 @@
 <div class="auth-page">
   <section class="brand-panel register-brand">
-    <div class="floating-emoji emoji-one">💬</div>
-    <div class="floating-emoji emoji-two">👥</div>
-    <div class="floating-emoji emoji-three">🔐</div>
-    <div class="floating-emoji emoji-four">🚀</div>
-
     <div class="brand-content">
       <div class="brand-logo">
         <div class="logo-icon">
@@ -71,7 +66,12 @@
           <label>Full Name</label>
 
           <div class="input-box">
-            <span class="field-icon user-field"></span>
+            <span class="field-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="3.5"/>
+                <path d="M5 20c0-3.6 3.1-6.5 7-6.5s7 2.9 7 6.5"/>
+              </svg>
+            </span>
 
             <input
               type="text"
@@ -89,7 +89,12 @@
           <label>Email Address</label>
 
           <div class="input-box">
-            <span class="field-icon email-field"></span>
+            <span class="field-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="2.5"/>
+                <path d="M3.5 6.5 12 13l8.5-6.5"/>
+              </svg>
+            </span>
 
             <input
               type="email"
@@ -107,7 +112,12 @@
           <label>Password</label>
 
           <div class="input-box password-input-box">
-            <span class="field-icon lock-field"></span>
+            <span class="field-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/>
+                <path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>
+              </svg>
+            </span>
 
             <input
               [type]="showPassword ? 'text' : 'password'"
@@ -134,7 +144,12 @@
           <label>Confirm Password</label>
 
           <div class="input-box password-input-box">
-            <span class="field-icon check-field"></span>
+            <span class="field-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="8.5"/>
+                <path d="M8.5 12.3 10.8 14.6 15.6 9.4"/>
+              </svg>
+            </span>
 
             <input
               [type]="showConfirmPassword ? 'text' : 'password'"
@@ -159,7 +174,6 @@
 
         <button class="primary-btn" type="submit" [disabled]="loading">
           <span>{{ loading ? 'Creating account...' : 'Create Account' }}</span>
-          <span class="btn-emoji">🚀</span>
         </button>
       </form>
 

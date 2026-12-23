@@ -53,6 +53,16 @@ public class GroupController {
         return ResponseEntity.ok(groupService.addMembers(currentEmail, groupId, request));
     }
 
+    @DeleteMapping("/{groupId}/members/{userId}")
+    public ResponseEntity<GroupDetailsResponse> removeMember(
+            @PathVariable Long groupId,
+            @PathVariable Long userId,
+            Authentication authentication
+    ) {
+        String currentEmail = authentication.getName();
+        return ResponseEntity.ok(groupService.removeMember(currentEmail, groupId, userId));
+    }
+
     @PostMapping("/{groupId}/messages")
     public ResponseEntity<GroupMessageResponse> sendGroupMessage(
             @PathVariable Long groupId,

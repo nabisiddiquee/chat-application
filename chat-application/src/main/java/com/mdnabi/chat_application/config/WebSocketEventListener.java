@@ -1,5 +1,6 @@
 package com.mdnabi.chat_application.config;
 
+import com.mdnabi.chat_application.service.MessageService;
 import com.mdnabi.chat_application.service.UserStatusService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WebSocketEventListener {
 
     private final UserStatusService userStatusService;
+    private final MessageService messageService;
 
     private final ConcurrentHashMap<String, Long> sessionUserMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Set<String>> userSessionsMap = new ConcurrentHashMap<>();
@@ -45,6 +47,7 @@ public class WebSocketEventListener {
                     .add(sessionId);
 
             userStatusService.markUserOnline(userId);
+            messageService.markAllMessagesAsDeliveredForUser(userId);
 
             System.out.println("User connected: " + userId + ", session: " + sessionId);
 

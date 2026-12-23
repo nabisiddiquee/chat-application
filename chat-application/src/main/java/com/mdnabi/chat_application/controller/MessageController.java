@@ -35,16 +35,16 @@ public class MessageController {
                 .body(messageService.sendMessage(currentEmail, request));
     }
 
-    @PostMapping(value = "/file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<MessageResponse> sendFileMessage(
+    @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<List<MessageResponse>> sendFileMessages(
             @RequestParam Long receiverId,
-            @RequestParam MultipartFile file,
+            @RequestParam("files") List<MultipartFile> files,
             @RequestParam(required = false) String content,
             Authentication authentication
     ) {
         String currentEmail = authentication.getName();
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(messageService.sendFileMessage(currentEmail, receiverId, file, content));
+                .body(messageService.sendFileMessages(currentEmail, receiverId, files, content));
     }
 
     @GetMapping("/{receiverId}")

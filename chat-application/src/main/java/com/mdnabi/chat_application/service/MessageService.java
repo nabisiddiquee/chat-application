@@ -21,6 +21,7 @@ import java.net.MalformedURLException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,7 @@ public class MessageService {
                 .content(encryptedContent)
                 .messageType(MessageType.TEXT)
                 .readStatus(false)
+                .deliveredStatus(Boolean.TRUE.equals(receiver.getOnline()))
                 .build();
 
         Message savedMessage = messageRepository.save(message);
@@ -68,8 +70,10 @@ public class MessageService {
         return response;
     }
 
+    private static final int MAX_FILES_PER_UPLOAD = 100;
+
     @Transactional
-    public MessageResponse sendFileMessage(String currentEmail, Long receiverId, MultipartFile file, String content) {
+    public List<MessageResponse> sendFileMessages(String currentEmail, Long receiverId, List<MultipartFile> files, String content) {
         User sender = userRepository.findByEmail(currentEmail)
                 .orElseThrow(() -> new RuntimeException("Sender not found"));
 
@@ -80,10 +84,35 @@ public class MessageService {
             throw new RuntimeException("You cannot send file to yourself");
         }
 
-        if (file == null || file.isEmpty()) {
-            throw new RuntimeException("File is required");
+        if (files == null || files.isEmpty()) {
+            throw new RuntimeException("At least one file is required");
         }
 
+        if (files.size() > MAX_FILES_PER_UPLOAD) {
+            throw new RuntimeException("You can send a maximum of " + MAX_FILES_PER_UPLOAD + " files at once");
+        }
+
+        List<MessageResponse> responses = new ArrayList<>();
+
+        for (int i = 0; i < files.size(); i++) {
+            MultipartFile file = files.get(i);
+
+            if (file == null || file.isEmpty()) {
+                continue;
+            }
+
+            String caption = i == files.size() - 1 ? content : null;
+            responses.add(saveFileMessage(sender, receiver, file, caption));
+        }
+
+        if (responses.isEmpty()) {
+            throw new RuntimeException("At least one file is required");
+        }
+
+        return responses;
+    }
+
+    private MessageResponse saveFileMessage(User sender, User receiver, MultipartFile file, String content) {
         try {
             Path uploadPath = Paths.get(uploadDir).toAbsolutePath().normalize();
             Files.createDirectories(uploadPath);
@@ -113,6 +142,7 @@ public class MessageService {
                     .content(encryptedContent)
                     .messageType(MessageType.FILE)
                     .readStatus(false)
+                    .deliveredStatus(Boolean.TRUE.equals(receiver.getOnline()))
                     .fileOriginalName(originalFileName)
                     .fileStoredName(storedFileName)
                     .fileContentType(file.getContentType())
@@ -172,7 +202,45 @@ public class MessageService {
     @Transactional
     public String markMessagesAsRead(String currentEmail, Long senderId) {
         int updatedCount = messageRepository.markMessagesAsRead(senderId, currentEmail);
+
+        if (updatedCount > 0) {
+            User reader = userRepository.findByEmail(currentEmail).orElse(null);
+
+            if (reader != null) {
+                Map<String, Object> payload = new HashMap<>();
+                payload.put("type", "READ");
+                payload.put("readerId", reader.getId());
+
+                messagingTemplate.convertAndSend("/topic/read-receipts/" + senderId, payload);
+            }
+        }
+
         return updatedCount + " messages marked as read";
+    }
+
+    @Transactional
+    public void markAllMessagesAsDeliveredForUser(Long receiverUserId) {
+        User receiver = userRepository.findById(receiverUserId).orElse(null);
+
+        if (receiver == null) {
+            return;
+        }
+
+        List<Long> senderIds = messageRepository.findDistinctUndeliveredSenderIds(receiver.getEmail());
+
+        if (senderIds.isEmpty()) {
+            return;
+        }
+
+        messageRepository.markAllMessagesAsDelivered(receiver.getEmail());
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("type", "DELIVERED");
+        payload.put("readerId", receiverUserId);
+
+        for (Long senderId : senderIds) {
+            messagingTemplate.convertAndSend("/topic/delivery-receipts/" + senderId, payload);
+        }
     }
 
     private void publishRealtimeMessage(User sender, User receiver, MessageResponse response) {
@@ -204,7 +272,7 @@ public class MessageService {
         payload.put("email", user.getEmail());
         payload.put("lastMessageId", response.getId());
         payload.put("lastMessage", response.getMessageType() == MessageType.FILE
-                ? "📎 " + response.getFileOriginalName()
+                ? "Attachment: " + response.getFileOriginalName()
                 : response.getContent());
         payload.put("lastMessageTime", response.getCreatedAt());
         payload.put("lastMessageSentByMe", sentByMe);
@@ -224,6 +292,7 @@ public class MessageService {
                 .content(decryptedContent)
                 .messageType(message.getMessageType())
                 .readStatus(message.getReadStatus())
+                .deliveredStatus(message.getDeliveredStatus())
                 .fileOriginalName(message.getFileOriginalName())
                 .fileStoredName(message.getFileStoredName())
                 .fileContentType(message.getFileContentType())
